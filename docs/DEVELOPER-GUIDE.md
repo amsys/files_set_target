@@ -9,14 +9,14 @@ npm run build        # production bundle into js/
 npm run watch        # rebuild on change
 ```
 
-`js/` and `vendor/` are build output and are not in the repository. Run
-`npm run build` before you enable the app, or the sidebar field never
-loads. Run it through npm, not webpack directly: the config reads the
-package name from npm.
+`js/` and `vendor/` are build output. They are not in the repository. Run
+`npm run build` before you enable the app. If you do not, the sidebar field
+does not load. Run the build through npm, not through webpack. The webpack
+config reads the package name from npm.
 
 ## Checks
 
-Run all of them before a pull request. CI runs the same commands.
+Run all of these commands before a pull request. CI runs the same commands.
 
 ```sh
 composer lint        # php -l over every file
@@ -27,16 +27,16 @@ npm test             # node --test over tests/js/
 npm run build
 ```
 
-Every function in `lib/` and `src/` must have a cognitive complexity of 15
-or less. `tests/Unit/CognitiveComplexityTest.php` scores `lib/` with
-`nikic/php-parser`, and `sonarjs/cognitive-complexity` in `.eslintrc.json`
-scores `src/`. If a function goes over, split it. Do not raise the limit.
+Each function in `lib/` and `src/` must have a cognitive complexity of 15 or
+less. `tests/Unit/CognitiveComplexityTest.php` scores `lib/` with
+`nikic/php-parser`. The rule `sonarjs/cognitive-complexity` in
+`.eslintrc.json` scores `src/`. If a function goes above the limit, split the
+function. Do not increase the limit.
 
 The workflows in `.github/workflows/` are the templates from
-[`nextcloud/.github`](https://github.com/nextcloud/.github), with two
-changes: the runner label is `ubuntu-latest`, and each workflow also runs
-on a push to `main`. The PHP matrix comes from `<php>` in
-`appinfo/info.xml`.
+[`nextcloud/.github`](https://github.com/nextcloud/.github). They have two
+changes: the runner label is `ubuntu-latest`, and each workflow also runs on
+a push to `main`. The PHP matrix comes from `<php>` in `appinfo/info.xml`.
 
 ## Layout
 
@@ -55,103 +55,232 @@ tests/js/         node --test
 
 ## How it works
 
-**The field.** `src/share-target.js` defines the custom element
-`oca_files_set_target-share-target` and registers it with
-`registerSidebarAction()` from `@nextcloud/sharing/ui`. Nextcloud mounts it
-in `SharingDetailsTab.vue` under "Advanced settings" and sets `node` and
-`share` on it as properties. `enabled()` shows the field only when the
-initial state says `can_use`, the share does not exist yet, the share type
-is account or group, and the node carries the share permission. The
-`onSave` callback of the action runs after the share exists, so the app
-does not use it.
+### The problem to solve
 
-**The pending target.** The share does not exist while the user types, so
-the field cannot put the path on it. It sends the path to the app's own
-endpoint, and the server holds it until the share is created.
+Each share has a target. The target is the path where the recipient sees the
+shared file. Nextcloud computes a default target from the share folder of the
+recipient and the name of the node. This app replaces that default with a
+path that the sharer selects.
+
+The sharer types the path in the sidebar, before the share exists. At that
+moment the share has no id, so the browser cannot write the path to the
+share. The app keeps the path on the server until the share is created. This
+stored path is the **pending target**.
+
+### The full flow
+
+| Step | Where | What happens |
+|---|---|---|
+| 1 | `src/share-target.js` | The sharer types a path in the sidebar field. |
+| 2 | `ShareTargetApiController` | The browser sends the path to the app. The app validates it and stores it as a pending target. |
+| 3 | Nextcloud | The sharer clicks "Save share". `Manager::createShare` computes the default target and sends `BeforeShareCreatedEvent`. |
+| 4 | `BeforeShareCreatedListener` | The app takes the pending target, validates it again, and calls `$share->setTarget()`. |
+| 5 | Nextcloud | The share provider writes `getTarget()` to the column `file_target`. |
+| 6 | `ShareCreatedListener` | The app repairs the row of each group member and sends a notification. |
+| 7 | `ShareDeletedListener` | The app removes the folders that it made, after the share goes. |
+
+Steps 1 and 2 occur while the sharer types. Steps 3 to 6 occur when the
+sharer saves. The app sets the target **before** creation, so it does not
+move the share after creation.
+
+### Step 1: the field
+
+`src/share-target.js` defines the custom element
+`oca_files_set_target-share-target`. It registers the element with
+`registerSidebarAction()` from `@nextcloud/sharing/ui`. Nextcloud mounts the
+element in `SharingDetailsTab.vue`, below "Advanced settings". Nextcloud sets
+`node` and `share` on the element as properties.
+
+The `enabled` callback shows the field only when all of these are true:
+
+- the initial state `user_settings` says `can_use`
+- the share does not exist yet (`share.id` is empty)
+- the share type is account or group
+- the node has the share permission
+
+The field sends the path 500 ms after the last keystroke, and again when the
+input loses the focus. "Save share" moves the focus first, so a save always
+sends the current value. A sequence counter discards an answer that arrives
+after a newer request.
+
+The timer starts again at each keystroke. Fast typing therefore sends one
+request only, after the user stops. Slow typing is the costly case: a user
+who types more slowly than one character each 500 ms causes one request for
+each character. There is no upper limit on the interval, and the endpoint has
+no rate limit. Each request does one config write.
+
+The action also has an `onSave` callback, but this app does not use it.
+`onSave` runs after the share exists, and that is too late to set the target.
+
+### Step 2: the pending store
 
 | Route | Body | Effect |
 |---|---|---|
 | `POST /ocs/v2.php/apps/files_set_target/api/v1/target` | `fileId`, `path`, `shareWith` | validate, store, return `sanitized` |
 | `DELETE .../api/v1/target/{fileId}` | `shareWith` in the query | remove the pending target |
 
-Both answer 403 when the caller may not set a target, and 400 without
-`shareWith`. Storage is `OCP\Config\IUserConfig`: user is the caller, key
-is `target.<fileId>.<first 16 hex of sha1(shareWith)>`, value is
-`{path, ts}`.
-No table, no migration, no cron. A value older than one hour is ignored.
+Both routes answer 403 when the caller must not set a target. Both answer 400
+when `shareWith` is missing. An empty path or a bad path makes the field send
+the DELETE, so the field and the stored value always agree.
 
-**Applying it.** `BeforeShareCreatedListener`, for account and group
-shares only:
+The store is `OCP\Config\IUserConfig`. There is no table, no migration and no
+cron job.
 
-1. Take the pending target for (sharer, file, recipient). The read deletes
-   the row. No target, no work.
-2. Check the permission of the sharer again, and validate the path again.
-3. Account share with a parent segment: make the parent folder in the home
-   of the recipient when `enable_auto_create_dir` holds, and keep the
-   highest folder made in the share attribute
-   `files_set_target/created_dir`. Without the setting, the parent folder
-   must exist. If it does not, abort.
-4. `$share->setTarget('/' . $path)`. `Manager::createShare` computes the
-   default target before it dispatches the event, so the provider persists
-   this value as `file_target`.
-5. Set the share attribute `files_set_target/target_path` for the
-   listeners that run after creation.
+- user: the sharer
+- key: `target.<fileId>.<first 16 hex of sha1(shareWith)>`
+- value: `{path, ts}`
 
-A failure calls `$event->setError($message)` **and**
-`$event->stopPropagation()`. `Manager::createShare` throws only when both
-hold. The share is not created, and the sharer gets the message.
+The key holds a hash of the recipient because `oc_preferences.configkey`
+accepts 64 characters only. An account name or a group name can be longer.
+The app ignores a value that is more than one hour old.
 
-**Group shares.** The target reaches the group row, but Nextcloud
-auto-accepts the share for every member on `ShareCreatedEvent` and makes a
-per-member row with the default target, and that row wins.
-`ShareCreatedListener` therefore calls `moveShare($share, $uid)` for every
-member, which writes the target into that row. A member that fails is
-logged and skipped: the share exists, and the app cannot abort it any
-more. The app makes no folder in the home of a member.
+### Step 4: the listener that applies the target
 
-**Cleanup.** `ShareDeletedListener` removes the folders under
-`created_dir` after an account share goes, while `enable_auto_remove_dir`
-holds, and only while each folder is empty. `ShareDeletedEvent` fires after
-`provider->delete()`, so the share is no longer in the listing.
+`BeforeShareCreatedListener` runs for account shares and group shares only.
 
-**Notification.** `ShareCreatedListener` reads the path from the
-`target_path` attribute and hands it to `TargetNotifier`, which sends for
+1. Take the pending target for the sharer, the file and the recipient. The
+   read also deletes the stored value. If there is no target, do nothing.
+2. Check the permission of the sharer again. Validate the path again. The
+   server is the authority, and an hour can pass between step 2 and step 4.
+3. For an account share with a parent folder in the path, make sure that the
+   parent folder is available. Refer to "The parent folder" below.
+4. Call `$share->setTarget('/' . $path)`.
+5. Set the share attribute `files_set_target/target_path`, for the listeners
+   that run after creation.
+
+To stop the share, the listener calls `$event->setError($message)` **and**
+`$event->stopPropagation()`. `Manager::createShare` throws an exception only
+when both conditions are true. The share is not created, and the sharer reads
+the message.
+
+### The parent folder
+
+A path such as `Work/Client Files` needs the folder `Work` in the account of
+the recipient. The server puts a share with an unreachable target somewhere
+else, so the listener must not accept a missing parent folder.
+
+- If `enable_auto_create_dir` is off, the parent folder must exist. If it
+  does not exist, the listener stops the share.
+- If `enable_auto_create_dir` is on, the listener makes the parent folder.
+  It keeps the highest folder that it made in the share attribute
+  `files_set_target/created_dir`.
+- If a file has the name of the parent folder, the listener stops the share.
+
+Only an account share gets a folder. A group share has one row for all
+members, and the app writes no member home.
+
+### Step 6a: group shares
+
+The target reaches the group row, but the recipient does not see it.
+Nextcloud auto-accepts the share for each member on `ShareCreatedEvent`. It
+makes a `TYPE_USERGROUP` row for each member and computes the default target
+again for that row. `resolveGroupShares()` then prefers that member row.
+
+`ShareCreatedListener` therefore calls `moveShare($share, $uid)` for each
+member of the group. `moveShare()` writes `getTarget()` to the member row
+without a change, so the order of the two listeners does not matter.
+
+If one member fails, the app writes a log entry and continues. The share
+exists at this point, and the app can no longer stop it.
+
+### Step 6b: notification
+
+`ShareCreatedListener` reads the path from the attribute `target_path` and
+gives it to `TargetNotifier`. `TargetNotifier` sends a notification for
 account shares only.
 
-**Two copies of the rules.** `lib/Validator/PathValidator.php` and
-`src/path-check.js` hold the same rules. The server is the authority. A
-rule that changes in one must change in the other, and in both test files.
+### Step 7: cleanup
 
-Known limits:
+`ShareDeletedListener` removes the folders below `created_dir` after an
+account share goes. It removes a folder only when `enable_auto_remove_dir` is
+on and the folder is empty. It stops at the first folder that holds
+something, and it never goes above `created_dir`.
 
-- The create response reports the default `file_target`. Nextcloud resets
-  the in-memory target after `provider->create()`. The row holds the
-  custom one.
-- If `provider->create()` fails after step 3, the new parent folder stays.
-- Two shares of the same file to the same recipient inside one hour both
-  get the last written target.
-- The location for a member who joins the group later is not verified on
-  a live server.
+`ShareDeletedEvent` occurs after `provider->delete()`, so the share is no
+longer in the listing when the listener counts the contents of the folder.
+
+### Two copies of the rules
+
+`lib/Validator/PathValidator.php` and `src/path-check.js` hold the same
+rules. The server is the authority. The copy in the browser only saves the
+user the wait. If you change a rule in one file, change it in the other file
+and in both test files.
+
+### Known limits
+
+- The create response reports the default `file_target`. Nextcloud resets the
+  target in memory after `provider->create()`. The row holds the custom
+  value.
+- If `provider->create()` fails after the listener made a folder, the folder
+  stays.
+- Two shares of the same file to the same recipient inside one hour both get
+  the value that was written last.
+- The location for a member who joins the group later is not verified on a
+  live server.
+- The last request of the field and the create request of the share are
+  parallel. If the create request arrives first, the listener finds no pending
+  target. The share then gets the default target, with no error message. The
+  path that arrives too late stays in the store for one hour. Refer to the
+  `ponytail:` note in `src/share-target.js`.
+- A sharer who can set a target can find out if a folder name is in the
+  account of a recipient. The signal is the result of the share, not the text
+  of the message. The app refuses a share when the parent folder is not
+  there, and it writes no share row, so the recipient sees nothing. A generic
+  message therefore removes no signal. The control is `restrict_mode`: it
+  gives the permission to nobody until an admin grants it. The endpoint that
+  the field uses tells the sharer nothing, because `PathValidator` reads no
+  file and no account.
 
 ## Release
 
-The app declares one Nextcloud major: `min-version` equals `max-version`
-in `appinfo/info.xml`, and `composer.json` pins `nextcloud/ocp` to the
-same major. A new major is a new release: raise both, run the checks on
-that major, release.
+The app declares one Nextcloud major version. `min-version` equals
+`max-version` in `appinfo/info.xml`, and `composer.json` pins
+`nextcloud/ocp` to the same major version. A new major version is a new
+release: increase both values, run the checks on that version, then release.
 
-`make dist` builds `js/` and a production `vendor/`, then packages
+`make dist` builds `js/` and a production `vendor/`. Then it packages
 `build/artifacts/files_set_target.tar.gz`. The file list comes from
-`git ls-files`, so nothing untracked reaches the tarball. `make appstore`
-packages only what is built and refuses a `vendor/` with dev packages.
+`git ls-files`, so no untracked file reaches the tarball. `make appstore`
+packages only what is built, and it refuses a `vendor/` that holds dev
+packages.
 
-Publishing is `appstore-build-publish.yml`. Keep `<version>` in `info.xml`
-and `package.json` the same. Tag `vX.Y.Z` to match, publish a GitHub
-release, and the workflow builds, signs and uploads. It needs:
+The workflow `appstore-build-publish.yml` publishes the app. Keep `<version>`
+in `info.xml` and in `package.json` the same. Tag `vX.Y.Z` with the same
+value, publish a GitHub release, and the workflow builds, signs and uploads.
+The workflow needs:
 
 - a signing certificate for the app id, from a pull request on
   [`nextcloud/app-certificate-requests`](https://github.com/nextcloud/app-certificate-requests)
 - the repository secret `APP_PRIVATE_KEY`, the key of that certificate
 - the repository secret `APPSTORE_TOKEN`, from the apps.nextcloud.com account
 
-None of the three exists yet.
+All three are available. The certificate is merged upstream, and both secrets
+are set on the repository.
+
+The app id must also be registered on apps.nextcloud.com. A merged
+certificate does not register the id. Registration is one call, made one
+time, and it is done for `files_set_target`. If the id is unknown, the store
+answers a release upload with `HTTP 400` and the body `App <id> does not
+exist, you need to register it first`. The workflow hides this answer,
+because it uses `curl -f`. The proof of ownership is the app id, signed with
+the key of the certificate:
+
+```bash
+SIG=$(printf '%s' files_set_target \
+  | openssl dgst -sha512 -sign files_set_target.key | openssl base64 | tr -d '\n')
+```
+
+Send `{"certificate": "<the .crt>", "signature": "$SIG"}` to
+`https://apps.nextcloud.com/api/v1/apps` with the header
+`Authorization: Token <APPSTORE_TOKEN>`. The store answers `HTTP 201`.
+
+To make a release:
+
+```bash
+gh release create vX.Y.Z --title "X.Y.Z" --notes "<notes>"
+```
+
+The workflow stops if the tag is not `v` plus the `<version>` in `info.xml`.
+It signs with the certificate that it downloads from
+`app-certificate-requests`. Therefore the secret `APP_PRIVATE_KEY` must be
+the key of that certificate.
