@@ -26,6 +26,7 @@ $selected = $_['restrict_mode'] !== ShareTargetService::MODE_ALL;
             <h3><?php p($l->t('Who can set a share target')); ?></h3>
             <p class="set-target-description">
                 <?php p($l->t('An account that may not set a target shares normally. The field does not appear for it.')); ?>
+                <?php p($l->t('An account that can set a target can also find out if a folder name is in the account of a recipient. The app refuses a share that names a folder which is not there. Give this permission only to accounts that you trust.')); ?>
             </p>
 
             <div class="set-target-radio-row">
