@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\SetTarget\Listener;
 
+use OCA\SetTarget\Exception\ParentFolderException;
 use OCA\SetTarget\Service\ShareTargetService;
 use OCA\SetTarget\Validator\PathValidator;
 use OCP\EventDispatcher\Event;
@@ -81,13 +82,23 @@ class BeforeShareCreatedListener implements IEventListener {
 				$createdDir = $this->service->isAutoCreateEnabled()
 					? $this->createParentFolder($share->getSharedWith(), $path)
 					: $this->requireParentFolder($share->getSharedWith(), $path);
-			} catch (\Throwable $e) {
-				$this->logger->error('[SetTarget] No parent folder for the share target', [
+			} catch (ParentFolderException $e) {
+				// An expected refusal, like a bad path: not a server fault.
+				$this->logger->warning('[SetTarget] No parent folder for the share target', [
 					'user' => $share->getSharedWith(),
 					'path' => $path,
 					'error' => $e->getMessage(),
 				]);
 				$this->abort($event, $e->getMessage());
+				return;
+			} catch (\Throwable $e) {
+				$this->logger->error('[SetTarget] Could not prepare the parent folder for the share target', [
+					'user' => $share->getSharedWith(),
+					'path' => $path,
+					'error' => $e->getMessage(),
+				]);
+				// The storage error text goes to the log only, not to the sharer.
+				$this->abort($event, 'Could not prepare the parent folder in the account of the recipient.');
 				return;
 			}
 		}
@@ -129,11 +140,17 @@ class BeforeShareCreatedListener implements IEventListener {
 		}
 
 		$userFolder = $this->rootFolder->getUserFolder($recipientId);
-		if ($userFolder->nodeExists($parent) && $userFolder->get($parent) instanceof Folder) {
-			return null;
+		if ($userFolder->nodeExists($parent)) {
+			if ($userFolder->get($parent) instanceof Folder) {
+				return null;
+			}
+			throw new ParentFolderException(
+				'A file has the name of the folder \'' . $parent
+				. '\' in the account of the recipient.'
+			);
 		}
 
-		throw new \RuntimeException('The folder \'' . $parent . '\' is not in the account of the recipient.');
+		throw new ParentFolderException('The folder \'' . $parent . '\' is not in the account of the recipient.');
 	}
 
 	/**
@@ -155,7 +172,7 @@ class BeforeShareCreatedListener implements IEventListener {
 			}
 			// A file holds the name. The share would land on an unreachable
 			// path, so the caller must abort the share.
-			throw new \RuntimeException(
+			throw new ParentFolderException(
 				'A file has the name of the folder \'' . $parent
 				. '\' in the account of the recipient.'
 			);

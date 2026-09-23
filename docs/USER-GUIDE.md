@@ -14,7 +14,7 @@ so the field appears for nobody until you add an account or a group.
 
 - *Make the parent folder if it does not exist.* A target `Work/Client
   Files` needs `Work` in the account of the recipient. With the switch off,
-  the share is refused when `Work` is missing.
+  the share is refused when `Work` is missing, or when a file has that name.
 - *Remove that folder again when the share goes and the folder is empty.*
   The app removes only a folder it made, and only while the folder holds
   nothing.
@@ -33,19 +33,33 @@ set and never use is forgotten after one hour.
 
 ## Group shares
 
-A group share holds one target, and every member sees the share at that
-path. The app makes no folder in the home of a member. When the target has
-a parent folder and the home of a member does not hold it, Nextcloud puts
-the share in the share folder of that member instead, under its normal
-name.
+A group share holds one target for all members. The app makes no folder in
+the home of a member.
+
+- A member whose home holds the parent folder sees the share at the target.
+- A member whose home does not hold the parent folder gets the share in
+  the share folder, under the last part of the target. For the target
+  `Team/Board`, that member gets `Board`. If the name is in use, Nextcloud
+  adds a number, for example `Board (2)`.
+
+A fault in Nextcloud 34 and 35 can stop this second case. The member then
+gets the share at the full target, but the parent folder is not there, and
+the share does not open. To prevent this, use a target without a parent
+folder, or make sure that every member has the parent folder.
 
 ## Troubleshooting
 
 - **The field does not show.** The account may not set a target. Check
   **Administration → Share Target**. The field also stays hidden for link
   shares, federated shares, and shares that already exist.
-- **The share was refused: the folder is not in the account of the
-  recipient.** Turn on *Make the parent folder if it does not exist*, or
-  ask the recipient to make the folder first.
+- **The share was refused with "Failed to create share."** Nextcloud shows
+  this text for every refusal, and hides the reason. The reason is in
+  `nextcloud.log`, in an entry whose message starts with `[SetTarget]`. The
+  usual reason: the parent folder is not in the account of the recipient.
+  Turn on *Make the parent folder if it does not exist*, or ask the
+  recipient to make the folder first.
 - **A group member got the share in the share folder.** The home of that
   member does not hold the parent folder of the target. See *Group shares*.
+- **A group member cannot open the share.** The share is at the full
+  target, but the parent folder is not in the home of that member. The
+  member makes the parent folder, for example `Team`, and the share opens.

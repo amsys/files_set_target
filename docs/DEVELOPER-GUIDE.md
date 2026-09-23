@@ -150,8 +150,13 @@ The app ignores a value that is more than one hour old.
 
 To stop the share, the listener calls `$event->setError($message)` **and**
 `$event->stopPropagation()`. `Manager::createShare` throws an exception only
-when both conditions are true. The share is not created, and the sharer reads
-the message.
+when both conditions are true. The share is not created.
+
+The sharer does not read the message. `ShareAPIController::createShare()`
+catches the exception, writes its message to the log at level `error`, and
+answers `403` with the text "Failed to create share.". The sidebar shows
+that text. The reason is therefore in `nextcloud.log` only, one time from
+this app under the prefix `[SetTarget]` and one time from the controller.
 
 ### The parent folder
 
@@ -165,6 +170,12 @@ else, so the listener must not accept a missing parent folder.
   It keeps the highest folder that it made in the share attribute
   `files_set_target/created_dir`.
 - If a file has the name of the parent folder, the listener stops the share.
+
+Both refusals throw `ParentFolderException`. The listener logs them at
+level `warning`, because they are expected. Every other exception from the
+file system, for example a read-only storage, is logged at level `error`.
+In both cases the listener stops the share with the message of the
+exception.
 
 Only an account share gets a folder. A group share has one row for all
 members, and the app writes no member home.
@@ -182,6 +193,14 @@ without a change, so the order of the two listeners does not matter.
 
 If one member fails, the app writes a log entry and continues. The share
 exists at this point, and the app can no longer stop it.
+
+Each member row then holds the full target, also for a member whose home
+does not hold the parent folder. Nextcloud repairs that row when it
+registers the mount of the member: `ShareRecipientUpdater` calls
+`ShareTargetValidator::verifyMountPoint()`, which finds no parent and moves
+the target to the share folder of the member, under the last segment of the
+target. Refer to "Known limits" for the case where this repair does not
+occur.
 
 ### Step 6b: notification
 
@@ -217,6 +236,18 @@ and in both test files.
   the value that was written last.
 - The location for a member who joins the group later is not verified on a
   live server.
+- In Nextcloud 34 and 35, the repair of a member row can fail. The core
+  `SharesUpdatedListener` validates the target for every member inside the
+  create request, through one `ShareTargetValidator` instance. That
+  instance keeps a `CappedMemoryCache` of "parent exists", keyed by the
+  parent path only, not by the member. It reuses a cached `true` and checks
+  a cached `false` again (`if ($cached)`). When a member who holds the
+  parent comes first in the request, a later member without it keeps the
+  full target. Their share then gives HTTP 500 until they make the parent
+  folder. Observed on 34.0.4 and 35.0.0: target `Team/Board`, only the
+  first member holds `Team`. When only the later member holds the parent,
+  or no member holds it, each member gets the correct result. The fault is
+  in Nextcloud, not in this app.
 - The last request of the field and the create request of the share are
   parallel. If the create request arrives first, the listener finds no pending
   target. The share then gets the default target, with no error message. The
@@ -233,10 +264,14 @@ and in both test files.
 
 ## Release
 
-The app declares one Nextcloud major version. `min-version` equals
-`max-version` in `appinfo/info.xml`, and `composer.json` pins
-`nextcloud/ocp` to the same major version. A new major version is a new
-release: increase both values, run the checks on that version, then release.
+`appinfo/info.xml` declares the Nextcloud versions that the app supports,
+from `min-version` to `max-version`. `composer.json` pins `nextcloud/ocp`
+to `min-version`. The unit tests run against those stubs. To support a new
+major version, install the stubs of its branch, for example
+`nextcloud/ocp:dev-stable35`, run the checks, and restore `composer.lock`.
+Then raise `max-version` and release. Nextcloud 35 needs PHP 8.3, so the
+PHP range in `info.xml` is wider than what Nextcloud 35 accepts. Nextcloud
+enforces its own PHP minimum.
 
 `make dist` builds `js/` and a production `vendor/`. Then it packages
 `build/artifacts/files_set_target.tar.gz`. The file list comes from
@@ -284,3 +319,8 @@ The workflow stops if the tag is not `v` plus the `<version>` in `info.xml`.
 It signs with the certificate that it downloads from
 `app-certificate-requests`. Therefore the secret `APP_PRIVATE_KEY` must be
 the key of that certificate.
+
+Keep the local copy of the key and the certificate in the repository
+folder, for the registration call above. `.gitignore` excludes `*.key` and
+`*.crt`, and `make dist` packages `git ls-files` only, so neither file
+reaches a commit or a tarball.

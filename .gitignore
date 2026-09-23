@@ -7,3 +7,5 @@ memory/
 .deploy.env
 .php-cs-fixer.cache
 build/
+*.key
+*.crt

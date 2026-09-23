@@ -6,7 +6,7 @@
   <a href="https://github.com/amsys/files_set_target/actions/workflows/lint-eslint.yml"><img src="https://github.com/amsys/files_set_target/actions/workflows/lint-eslint.yml/badge.svg" alt="Lint eslint"></a>
   <a href="https://sonarcloud.io/summary/new_code?id=amsys_files_set_target"><img src="https://sonarcloud.io/api/project_badges/measure?project=amsys_files_set_target&amp;metric=alert_status" alt="Quality Gate"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License: AGPL v3"></a>
-  <img src="https://img.shields.io/badge/Nextcloud-34-0082c9" alt="Nextcloud 34">
+  <img src="https://img.shields.io/badge/Nextcloud-34%20%7C%2035-0082c9" alt="Nextcloud 34 and 35">
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Status: beta">
 </p>
 
@@ -36,7 +36,8 @@ Share a folder `Docs` to `Work/Client Files`, and the recipient finds
 
 ## Install
 
-Nextcloud 34, PHP 8.2 or later.
+Nextcloud 34 or 35. PHP 8.2 or later on Nextcloud 34, PHP 8.3 or later on
+Nextcloud 35.
 
 ```sh
 cd /path/to/nextcloud/apps
@@ -56,6 +57,7 @@ target. The field shows for nobody until you do.
   troubleshooting.
 - [Developer guide](docs/DEVELOPER-GUIDE.md): build, checks, how it
   works, release.
+- [Support](SUPPORT.md): where to report a bug.
 
 ## License
 

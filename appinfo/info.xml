@@ -33,7 +33,7 @@ inside `Work`.
     <screenshot>https://raw.githubusercontent.com/amsys/files_set_target/main/screenshots/sharing-sidebar-field.png</screenshot>
     <dependencies>
         <php min-version="8.2" max-version="8.5"/>
-        <nextcloud min-version="34" max-version="34"/>
+        <nextcloud min-version="34" max-version="35"/>
     </dependencies>
     <settings>
         <admin>OCA\SetTarget\Settings\Admin</admin>

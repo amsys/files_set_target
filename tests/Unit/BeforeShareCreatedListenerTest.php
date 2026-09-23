@@ -24,6 +24,7 @@ namespace OCA\SetTarget\Tests\Unit {
 	use OCP\Files\File;
 	use OCP\Files\Folder;
 	use OCP\Files\IRootFolder;
+	use OCP\Files\NotPermittedException;
 	use OCP\IAppConfig;
 	use OCP\IGroupManager;
 	use OCP\IL10N;
@@ -145,7 +146,7 @@ namespace OCA\SetTarget\Tests\Unit {
 			$this->assertTrue($event->isPropagationStopped());
 		}
 
-		public function testAFileOnTheParentPathAbortsTheShare(): void {
+		public function testFileAtParentPathAbortsShareWithAutoCreateOn(): void {
 			$this->storePendingTarget(['path' => 'Blocked/Sub', 'ts' => time()]);
 
 			$this->userFolder->method('nodeExists')->with('Blocked')->willReturn(true);
@@ -161,7 +162,7 @@ namespace OCA\SetTarget\Tests\Unit {
 			$this->assertTrue($event->isPropagationStopped());
 		}
 
-		public function testAMissingParentFolderAbortsTheShareWhenTheAppMayNotMakeIt(): void {
+		public function testMissingParentFolderAbortsShareWithAutoCreateOff(): void {
 			$appConfig = $this->createMock(IAppConfig::class);
 			$appConfig->method('getValueString')->willReturn(json_encode(['alice'], JSON_THROW_ON_ERROR));
 			$appConfig->method('getValueBool')->willReturn(false);
@@ -178,6 +179,48 @@ namespace OCA\SetTarget\Tests\Unit {
 			$this->listener()->handle($event);
 
 			$this->assertStringContainsString('Work', (string)$event->getError());
+			$this->assertTrue($event->isPropagationStopped());
+		}
+
+		public function testAMissingParentFolderLogsAWarningNotAnError(): void {
+			$appConfig = $this->createMock(IAppConfig::class);
+			$appConfig->method('getValueString')->willReturn(json_encode(['alice'], JSON_THROW_ON_ERROR));
+			$appConfig->method('getValueBool')->willReturn(false);
+			$this->appConfig = $appConfig;
+			$this->storePendingTarget(['path' => 'Work/Client Files', 'ts' => time()]);
+			$this->userFolder->method('nodeExists')->with('Work')->willReturn(false);
+
+			$logger = $this->createMock(LoggerInterface::class);
+			$logger->expects($this->once())->method('warning')
+				->with('[SetTarget] No parent folder for the share target');
+			$logger->expects($this->never())->method('error');
+
+			$event = new BeforeShareCreatedEvent($this->share());
+			$this->listener($logger)->handle($event);
+
+			$this->assertTrue($event->isPropagationStopped());
+		}
+
+		public function testAStorageFailureOnTheParentFolderLogsAnError(): void {
+			$this->storePendingTarget(['path' => 'Work/Client Files', 'ts' => time()]);
+
+			$userFolder = $this->createMock(Folder::class);
+			$userFolder->method('nodeExists')->willReturn(false);
+			$userFolder->method('newFolder')->willThrowException(new NotPermittedException('storage is read-only'));
+			$this->rootFolder = $this->createMock(IRootFolder::class);
+			$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
+
+			$logger = $this->createMock(LoggerInterface::class);
+			$logger->expects($this->once())->method('error');
+			$logger->expects($this->never())->method('warning');
+
+			$share = $this->share();
+			$share->expects($this->never())->method('setTarget');
+
+			$event = new BeforeShareCreatedEvent($share);
+			$this->listener($logger)->handle($event);
+
+			$this->assertSame('Could not prepare the parent folder in the account of the recipient.', $event->getError());
 			$this->assertTrue($event->isPropagationStopped());
 		}
 
@@ -270,7 +313,7 @@ namespace OCA\SetTarget\Tests\Unit {
 			$this->assertArrayNotHasKey('created_dir', $written);
 		}
 
-		public function testAFileOnTheParentPathAbortsTheShareWhenTheAppMayNotMakeIt(): void {
+		public function testFileAtParentPathAbortsShareWithAutoCreateOff(): void {
 			$appConfig = $this->createMock(IAppConfig::class);
 			$appConfig->method('getValueString')->willReturn(json_encode(['alice'], JSON_THROW_ON_ERROR));
 			$appConfig->method('getValueBool')->willReturn(false);
@@ -286,7 +329,10 @@ namespace OCA\SetTarget\Tests\Unit {
 			$event = new BeforeShareCreatedEvent($share);
 			$this->listener()->handle($event);
 
-			$this->assertNotNull($event->getError());
+			$this->assertSame(
+				'A file has the name of the folder \'Blocked\' in the account of the recipient.',
+				$event->getError()
+			);
 			$this->assertTrue($event->isPropagationStopped());
 		}
 
@@ -373,7 +419,7 @@ namespace OCA\SetTarget\Tests\Unit {
 			return $share;
 		}
 
-		private function listener(): BeforeShareCreatedListener {
+		private function listener(?LoggerInterface $logger = null): BeforeShareCreatedListener {
 			$l = $this->createMock(IL10N::class);
 			$l->method('t')->willReturnCallback(static fn (string $text, array $params = []) => $text);
 
@@ -387,7 +433,7 @@ namespace OCA\SetTarget\Tests\Unit {
 				$service,
 				new PathValidator($l),
 				$this->rootFolder,
-				$this->createMock(LoggerInterface::class),
+				$logger ?? $this->createMock(LoggerInterface::class),
 			);
 		}
 	}
