@@ -266,12 +266,36 @@ and in both test files.
 
 `appinfo/info.xml` declares the Nextcloud versions that the app supports,
 from `min-version` to `max-version`. `composer.json` pins `nextcloud/ocp`
-to `min-version`. The unit tests run against those stubs. To support a new
-major version, install the stubs of its branch, for example
-`nextcloud/ocp:dev-stable35`, run the checks, and restore `composer.lock`.
-Then raise `max-version` and release. Nextcloud 35 needs PHP 8.3, so the
-PHP range in `info.xml` is wider than what Nextcloud 35 accepts. Nextcloud
-enforces its own PHP minimum.
+to `min-version`. The unit tests run against those stubs. Nextcloud 35 needs
+PHP 8.3, so the PHP range in `info.xml` is wider than what Nextcloud 35
+accepts. Nextcloud enforces its own PHP minimum.
+
+### Next major version
+
+Nextcloud releases a major version about every four months. The freeze has
+four betas, two release candidates and the final release, one week apart.
+The server milestones and the
+[release schedule](https://github.com/nextcloud/server/wiki/Maintenance-and-Release-Schedule)
+give the dates.
+
+The workflow `nextcloud-next.yml` runs each Monday. It replaces the OCP stubs
+with the `stable<max-version>` branch and with `master`, the next major. Then
+it loads every class in `lib/` and runs the lint and the unit tests. A
+scheduled failure opens the issue "Nextcloud next: canary failing". The
+workflow changes no file in the repository.
+
+For each major version:
+
+1. Development: keep the canary green. Read the
+   [critical changes](https://docs.nextcloud.com/server/latest/developer_manual/release_notes/critical_changes.html)
+   each month. Watch nextcloud/server#51803 (unified sharing). It will change
+   the share API and the sharing sidebar that this app uses.
+2. Beta 1: run the app on the beta. Test the sidebar field, a user share and
+   a group share by hand. No automatic test covers the front-end registry.
+3. RC 1: raise `max-version` and publish a release. The App Store then has
+   the release before the final version.
+4. Final release: install the app on the final version. Raise `min-version`
+   only when the oldest supported version reaches end of life.
 
 `make dist` builds `js/` and a production `vendor/`. Then it packages
 `build/artifacts/files_set_target.tar.gz`. The file list comes from
