@@ -23,7 +23,7 @@ inside `Work`.
   traversal, no reserved name, no control character, no empty segment.
 - The recipient gets a notification that names the new path.
     ]]></description>
-    <version>1.1.0</version>
+    <version>1.1.1</version>
     <licence>agpl</licence>
     <author mail="dev@amsys.cz">Martin</author>
     <namespace>SetTarget</namespace>

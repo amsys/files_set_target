@@ -1,6 +1,6 @@
 {
   "name": "files_set_target",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Nextcloud app: define a custom target folder when sharing",
   "private": true,
   "scripts": {
